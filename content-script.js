@@ -181,21 +181,41 @@
     if (res && res.result) { S.tokens = res.result; S.tokensFor = id; pageConversations.set(id, res.result); render(); }
   }
 
+  let lastHref = "";
+  let tokenTimer = 0;
+  function scheduleTokens() {
+    if (tokenTimer) clearTimeout(tokenTimer);
+    tokenTimer = setTimeout(() => { tokenTimer = 0; loadTokens(false); }, 900);
+  }
+
+  function updateConvFromUrl() {
+    if (location.href === lastHref) return false;
+    lastHref = location.href;
+    const m = UUID_IN_PATH.exec(location.pathname);
+    const id = m ? m[1] : null;
+    if (id === S.convId) return false;
+    S.convId = id;
+    S.tokens = id && pageConversations.has(id) ? pageConversations.get(id) : null;
+    S.tokensFor = S.tokens ? id : null;
+    if (id) scheduleTokens();
+    else if (tokenTimer) { clearTimeout(tokenTimer); tokenTimer = 0; }
+    return true;
+  }
+
+  function onNavigate() {
+    if (updateConvFromUrl()) render();
+  }
+
   function watchUrl() {
-    let last = "";
-    setInterval(() => {
-      if (location.href === last) return;
-      last = location.href;
-      const m = UUID_IN_PATH.exec(location.pathname);
-      const id = m ? m[1] : null;
-      if (id !== S.convId) {
-        S.convId = id;
-        S.tokens = id && pageConversations.has(id) ? pageConversations.get(id) : null;
-        S.tokensFor = S.tokens ? id : null;
-        render();
-        if (id) setTimeout(() => loadTokens(false), 900);
-      }
-    }, 700);
+    lastHref = "";
+    updateConvFromUrl();
+    window.addEventListener("popstate", onNavigate);
+    window.addEventListener("hashchange", onNavigate);
+    if (window.navigation && typeof window.navigation.addEventListener === "function") {
+      window.navigation.addEventListener("currententrychange", onNavigate);
+    } else {
+      setInterval(() => { if (updateConvFromUrl()) render(); }, 700);
+    }
   }
 
   // ---------------------------------------------------------------- dom helpers
@@ -267,12 +287,24 @@
   // ---------------------------------------------------------------- mount
   let host = null;
 
+  function isUsable(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+    if (typeof el.checkVisibility === "function") return el.checkVisibility({ visibilityProperty: true });
+    const cs = getComputedStyle(el);
+    return cs.display !== "none" && cs.visibility !== "hidden" && el.getClientRects().length > 0;
+  }
+
   function findComposer() {
-    const input = document.querySelector("#prompt-textarea") ||
-      document.querySelector('form [contenteditable="true"]') ||
-      document.querySelector("form textarea");
-    if (!input) return null;
-    return input.closest("form") || null;
+    const selectors = ["#prompt-textarea", 'form [contenteditable="true"]', "form textarea"];
+    for (const sel of selectors) {
+      for (const input of document.querySelectorAll(sel)) {
+        if (!isUsable(input)) continue;
+        const form = input.closest("form");
+        if (form && form.parentElement && isUsable(form)) return form;
+      }
+    }
+    return null;
   }
 
   function ensureMounted() {
@@ -283,10 +315,12 @@
       if (host && host.isConnected) host.remove();
       return false;
     }
+    const existing = document.querySelectorAll("#" + HOST_ID);
     if (!host) {
-      host = h("div", { id: HOST_ID, "data-cgum": "1" });
+      host = existing[0] || h("div", { id: HOST_ID, "data-cgum": "1" });
       ro.observe(host);
     }
+    for (const el of existing) if (el !== host) el.remove();
     if (host.parentElement !== form.parentElement || host.nextElementSibling !== form) {
       form.parentElement.insertBefore(host, form);
     }
@@ -296,16 +330,18 @@
   }
 
   let moScheduled = false;
-  const mo = new MutationObserver(() => {
+  function reconcile() {
     if (moScheduled) return;
     moScheduled = true;
     requestAnimationFrame(() => {
       moScheduled = false;
-      const wasMounted = host && host.isConnected;
+      const wasMounted = !!(host && host.isConnected);
+      const navChanged = updateConvFromUrl();
       const ok = ensureMounted();
-      if (ok && (!wasMounted || !host.firstChild)) render();
+      if (ok && (navChanged || !wasMounted || !host.firstChild)) render();
     });
-  });
+  }
+  const mo = new MutationObserver(reconcile);
 
   const ro = new ResizeObserver(() => fitStrip());
 
@@ -817,7 +853,7 @@
     await loadAll();
     await syncLang();
     assetDataUrl("icons/logo64.png").then((src) => { if (src) { logoSrc = src; render(); } });
-    mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "aria-hidden", "inert"] });
     watchUrl();
     render();
     // Keep reset countdowns fresh between polls.
