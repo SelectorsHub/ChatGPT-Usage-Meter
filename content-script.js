@@ -290,7 +290,7 @@
   function isUsable(el) {
     if (!el || !el.isConnected) return false;
     if (el.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
-    if (typeof el.checkVisibility === "function") return el.checkVisibility();
+    if (typeof el.checkVisibility === "function") return el.checkVisibility({ visibilityProperty: true });
     const cs = getComputedStyle(el);
     return cs.display !== "none" && cs.visibility !== "hidden" && el.getClientRects().length > 0;
   }
@@ -853,7 +853,7 @@
     await loadAll();
     await syncLang();
     assetDataUrl("icons/logo64.png").then((src) => { if (src) { logoSrc = src; render(); } });
-    mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "aria-hidden", "inert"] });
     watchUrl();
     render();
     // Keep reset countdowns fresh between polls.
